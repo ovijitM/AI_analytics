@@ -3,7 +3,7 @@ import { Connection } from '../models/Connection.js';
 import { Analysis } from '../models/Analysis.js';
 import { authMiddleware } from '../middleware/auth.js';
 import { getSchema, executeReadOnlyQuery } from '../services/dbConnector.js';
-import { generateSqlAndInsights, summarizeResults, inferChartFromData } from '../services/aiService.js';
+import { generateSqlAndInsights, summarizeResults, inferChartFromData, classifyQuery } from '../services/aiService.js';
 
 const router = Router();
 router.use(authMiddleware);
@@ -44,10 +44,50 @@ router.post('/ask', async (req, res) => {
     if (!connection) return res.status(404).json({ error: 'Connection not found' });
 
     const schema = await getSchema(connection);
+
+    // Fetch last 5 queries to act as conversational memory context
+    const previousAnalyses = await Analysis.find({ userId: req.userId, connectionId })
+      .sort({ createdAt: -1 })
+      .limit(5)
+      .lean();
+    
+    // Reverse to chronological order (oldest first)
+    const chronologicalHistory = previousAnalyses.reverse();
+
+    const classification = await classifyQuery({
+      question: question.trim(),
+      history: chronologicalHistory,
+    });
+
+    if (classification.type === 'chat') {
+      const analysis = await Analysis.create({
+        userId: req.userId,
+        connectionId,
+        question: question.trim(),
+        sql: '',
+        summary: classification.message,
+        chartType: 'none',
+        chartConfig: {},
+        rowCount: 0,
+        columns: [],
+        rows: [],
+        suggestions: [],
+        type: 'chat'
+      });
+      return res.json({
+        response: {
+          type: 'chat',
+          message: classification.message,
+          id: analysis._id,
+        }
+      });
+    }
+
     const aiResult = await generateSqlAndInsights({
       question: question.trim(),
       schema,
       dbType: connection.type,
+      history: chronologicalHistory,
     });
 
     const queryResult = await executeReadOnlyQuery(connection, aiResult.sql);
@@ -79,23 +119,30 @@ router.post('/ask', async (req, res) => {
       rowCount: queryResult.rowCount,
       columns: queryResult.columns,
       rows: queryResult.rows,
+      suggestions: aiResult.suggestions || [],
+      type: 'analytics'
     });
 
     res.json({
-      analysis: {
-        id: analysis._id,
-        question: analysis.question,
-        sql: analysis.sql,
-        summary: analysis.summary,
-        chartType: analysis.chartType,
-        chartConfig: analysis.chartConfig,
-        columns: queryResult.columns,
-        rows: queryResult.rows,
-        rowCount: queryResult.rowCount,
-      },
+      response: {
+        type: 'analytics',
+        analysis: {
+          id: analysis._id,
+          question: analysis.question,
+          sql: analysis.sql,
+          summary: analysis.summary,
+          chartType: analysis.chartType,
+          chartConfig: analysis.chartConfig,
+          columns: queryResult.columns,
+          rows: queryResult.rows,
+          rowCount: queryResult.rowCount,
+          suggestions: analysis.suggestions || [],
+        },
+      }
     });
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    console.error('Analytics Ask Error:', err);
+    res.status(400).json({ error: err.stack || err.message });
   }
 });
 

@@ -18,14 +18,14 @@ import {
 } from 'recharts';
 
 const COLORS = [
-  '#3b82f6', // Blue
-  '#6366f1', // Indigo
-  '#8b5cf6', // Purple
-  '#a855f7', // Violet
-  '#ec4899', // Pink
-  '#10b981', // Emerald
-  '#f59e0b', // Amber
-  '#ef4444', // Red
+  '#6366F1', // AI Purple (secondary)
+  '#89ceff', // Electric Blue (tertiary-fixed-dim)
+  '#bec7db', // Slate / Primary
+  '#3131c0', // secondary-container
+  '#10b981', // Emerald / Success
+  '#f59e0b', // Amber / Warning
+  '#ffb4ab', // Rose / Error
+  '#c9e6ff', // tertiary-fixed
 ];
 
 function normalizeRows(rows, config) {
@@ -66,24 +66,15 @@ const getTooltipTitle = (label, payload) => {
 const CustomTooltip = ({ active, payload, label }) => {
   if (active && payload && payload.length) {
     return (
-      <div
-        style={{
-          background: 'rgba(18, 24, 32, 0.95)',
-          backdropFilter: 'blur(10px)',
-          border: '1px solid var(--border)',
-          padding: '0.75rem 1rem',
-          borderRadius: '8px',
-          boxShadow: 'var(--shadow)',
-        }}
-      >
-        <p style={{ margin: '0 0 0.35rem', fontWeight: 600, fontSize: '0.85rem', color: 'white' }}>
+      <div className="bg-surface-container-low/95 backdrop-blur-md border border-outline-variant p-md rounded-xl shadow-2xl">
+        <p className="font-title-md text-body-md font-semibold text-on-surface mb-sm">
           {getTooltipTitle(label, payload)}
         </p>
         {payload.map((item, idx) => (
-          <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.8rem', color: '#93c5fd', marginTop: '0.25rem' }}>
-            <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: item.color || '#3b82f6' }} />
-            <span style={{ color: 'var(--muted)' }}>{item.name}:</span>
-            <span style={{ fontWeight: 650, color: 'white' }}>
+          <div key={idx} className="flex items-center gap-sm font-body-md text-xs text-on-surface-variant mt-sm">
+            <span className="w-2.5 h-2.5 rounded-full" style={{ background: item.color || '#6366F1' }} />
+            <span className="text-on-surface-variant font-medium">{item.name}:</span>
+            <span className="font-bold text-on-surface ml-auto font-data-mono">
               {typeof item.value === 'number' ? item.value.toLocaleString() : item.value}
             </span>
           </div>
@@ -191,7 +182,7 @@ export default function ChartView({ chartType, chartConfig, columns, rows }) {
   };
 
   if (!rows.length) {
-    return <p style={{ color: 'var(--muted)' }}>No data to visualize.</p>;
+    return <p className="text-on-surface-variant font-body-md">No data to visualize.</p>;
   }
 
   // Pre-defined SVG gradients for premium glowing fills
@@ -199,74 +190,46 @@ export default function ChartView({ chartType, chartConfig, columns, rows }) {
     <svg style={{ height: 0, width: 0, position: 'absolute' }}>
       <defs>
         <linearGradient id="areaGradient" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.4} />
-          <stop offset="95%" stopColor="#3b82f6" stopOpacity={0} />
+          <stop offset="5%" stopColor="#6366F1" stopOpacity={0.4} />
+          <stop offset="95%" stopColor="#6366F1" stopOpacity={0} />
         </linearGradient>
         <linearGradient id="barGradient" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.9} />
-          <stop offset="95%" stopColor="#8b5cf6" stopOpacity={0.4} />
+          <stop offset="5%" stopColor="#6366F1" stopOpacity={0.9} />
+          <stop offset="95%" stopColor="#89ceff" stopOpacity={0.4} />
         </linearGradient>
       </defs>
     </svg>
   );
 
   const controls = (
-    <div
-      style={{
-        display: 'flex',
-        flexWrap: 'wrap',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        gap: '1rem',
-        padding: '0.75rem 1rem',
-        background: 'var(--surface-2)',
-        borderRadius: '8px',
-        border: '1px solid var(--border)',
-        marginBottom: '1.25rem',
-      }}
-    >
+    <div className="flex flex-wrap justify-between items-center gap-md p-md bg-surface-container border border-outline-variant rounded-xl mb-md">
       {/* Toggle Buttons for Chart Types */}
-      <div style={{ display: 'flex', background: 'rgba(0,0,0,0.15)', padding: '2px', borderRadius: '6px', border: '1px solid var(--border)' }}>
+      <div className="flex bg-surface-container-lowest/50 p-[2px] rounded-lg border border-outline-variant">
         {['table', 'bar', 'line', 'area', 'pie'].map((type) => (
           <button
             key={type}
             type="button"
-            style={{
-              padding: '0.35rem 0.75rem',
-              fontSize: '0.8rem',
-              fontWeight: 600,
-              background: localChartType === type ? 'var(--accent)' : 'transparent',
-              color: localChartType === type ? 'white' : 'var(--muted)',
-              border: 'none',
-              borderRadius: '4px',
-              cursor: 'pointer',
-              transition: 'background 0.15s, color 0.15s',
-            }}
+            className={`px-md py-sm font-label-sm text-xs font-semibold uppercase tracking-wider rounded-md transition-all duration-150 ${
+              localChartType === type
+                ? 'bg-[#6366F1] text-white shadow-sm'
+                : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low'
+            }`}
             onClick={() => setLocalChartType(type)}
           >
-            {type.toUpperCase()}
+            {type}
           </button>
         ))}
       </div>
 
       {/* Axis Selection Dropdowns */}
       {localChartType !== 'table' && (
-        <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-            <span style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>X-Axis / Slice:</span>
+        <div className="flex gap-md flex-wrap">
+          <div className="flex items-center gap-sm">
+            <span className="font-label-sm text-xs text-on-surface-variant uppercase tracking-wider">X-Axis / Slice:</span>
             <select
               value={localXKey}
               onChange={(e) => setLocalXKey(e.target.value)}
-              style={{
-                padding: '0.3rem 0.5rem',
-                fontSize: '0.8rem',
-                background: 'var(--surface)',
-                border: '1px solid var(--border)',
-                borderRadius: '6px',
-                color: 'var(--text)',
-                outline: 'none',
-                cursor: 'pointer',
-              }}
+              className="bg-surface-container-lowest border border-outline-variant rounded-lg px-sm py-xs font-body-md text-xs text-on-surface outline-none cursor-pointer focus:border-[#6366F1]"
             >
               {columns.map((c) => (
                 <option key={c} value={c}>
@@ -276,21 +239,12 @@ export default function ChartView({ chartType, chartConfig, columns, rows }) {
             </select>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-            <span style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>Y-Axis / Value:</span>
+          <div className="flex items-center gap-sm">
+            <span className="font-label-sm text-xs text-on-surface-variant uppercase tracking-wider">Y-Axis / Value:</span>
             <select
               value={localYKey}
               onChange={(e) => setLocalYKey(e.target.value)}
-              style={{
-                padding: '0.3rem 0.5rem',
-                fontSize: '0.8rem',
-                background: 'var(--surface)',
-                border: '1px solid var(--border)',
-                borderRadius: '6px',
-                color: 'var(--text)',
-                outline: 'none',
-                cursor: 'pointer',
-              }}
+              className="bg-surface-container-lowest border border-outline-variant rounded-lg px-sm py-xs font-body-md text-xs text-on-surface outline-none cursor-pointer focus:border-[#6366F1]"
             >
               {columns.map((c) => (
                 <option key={c} value={c}>
@@ -306,17 +260,17 @@ export default function ChartView({ chartType, chartConfig, columns, rows }) {
 
   if (localChartType === 'bar' && localXKey && localYKey) {
     return (
-      <div>
+      <div className="w-full">
         {chartGradients}
         {controls}
         <ResponsiveContainer width="100%" height={360}>
           <BarChart data={data} margin={{ top: 15, right: 15, left: 15, bottom: 5 }}>
-            <CartesianGrid strokeDasharray="3 3" stroke="#2a3544" vertical={false} />
-            <XAxis dataKey={localXKey} stroke="#8b9bb0" tick={{ fontSize: 11 }} tickFormatter={formatXAxis} />
-            <YAxis stroke="#8b9bb0" tick={{ fontSize: 11 }} tickFormatter={formatYAxis} domain={[0, 'auto']} />
-            <Tooltip content={<CustomTooltip />} />
-            <Legend iconType="circle" />
-            <Bar name={localYKey} dataKey={localYKey} fill="url(#barGradient)" maxBarSize={45} radius={[6, 6, 0, 0]} />
+            <CartesianGrid strokeDasharray="3 3" stroke="#273647" vertical={false} />
+            <XAxis dataKey={localXKey} stroke="#8f9097" tick={{ fontSize: 11, fontFamily: 'Inter' }} tickFormatter={formatXAxis} />
+            <YAxis stroke="#8f9097" tick={{ fontSize: 11, fontFamily: 'Inter' }} tickFormatter={formatYAxis} domain={[0, 'auto']} />
+            <Tooltip content={<CustomTooltip />} cursor={{ fill: 'rgba(99, 102, 241, 0.05)' }} />
+            <Legend iconType="circle" wrapperStyle={{ paddingTop: 10, fontSize: 12, fontFamily: 'Inter' }} />
+            <Bar name={localYKey} dataKey={localYKey} fill="url(#barGradient)" maxBarSize={40} radius={[4, 4, 0, 0]} />
           </BarChart>
         </ResponsiveContainer>
       </div>
@@ -325,17 +279,17 @@ export default function ChartView({ chartType, chartConfig, columns, rows }) {
 
   if (localChartType === 'line' && localXKey && localYKey) {
     return (
-      <div>
+      <div className="w-full">
         {chartGradients}
         {controls}
         <ResponsiveContainer width="100%" height={360}>
           <LineChart data={data} margin={{ top: 15, right: 15, left: 15, bottom: 5 }}>
-            <CartesianGrid strokeDasharray="3 3" stroke="#2a3544" vertical={false} />
-            <XAxis dataKey={localXKey} stroke="#8b9bb0" tick={{ fontSize: 11 }} tickFormatter={formatXAxis} />
-            <YAxis stroke="#8b9bb0" tick={{ fontSize: 11 }} tickFormatter={formatYAxis} domain={['auto', 'auto']} />
+            <CartesianGrid strokeDasharray="3 3" stroke="#273647" vertical={false} />
+            <XAxis dataKey={localXKey} stroke="#8f9097" tick={{ fontSize: 11, fontFamily: 'Inter' }} tickFormatter={formatXAxis} />
+            <YAxis stroke="#8f9097" tick={{ fontSize: 11, fontFamily: 'Inter' }} tickFormatter={formatYAxis} domain={['auto', 'auto']} />
             <Tooltip content={<CustomTooltip />} />
-            <Legend iconType="circle" />
-            <Line name={localYKey} type="monotone" dataKey={localYKey} stroke="#3b82f6" strokeWidth={2.5} dot={{ r: 2 }} activeDot={{ r: 6 }} />
+            <Legend iconType="circle" wrapperStyle={{ paddingTop: 10, fontSize: 12, fontFamily: 'Inter' }} />
+            <Line name={localYKey} type="monotone" dataKey={localYKey} stroke="#6366F1" strokeWidth={2.5} dot={{ r: 2, fill: '#89ceff' }} activeDot={{ r: 6 }} />
           </LineChart>
         </ResponsiveContainer>
       </div>
@@ -344,17 +298,17 @@ export default function ChartView({ chartType, chartConfig, columns, rows }) {
 
   if (localChartType === 'area' && localXKey && localYKey) {
     return (
-      <div>
+      <div className="w-full">
         {chartGradients}
         {controls}
         <ResponsiveContainer width="100%" height={360}>
           <AreaChart data={data} margin={{ top: 15, right: 15, left: 15, bottom: 5 }}>
-            <CartesianGrid strokeDasharray="3 3" stroke="#2a3544" vertical={false} />
-            <XAxis dataKey={localXKey} stroke="#8b9bb0" tick={{ fontSize: 11 }} tickFormatter={formatXAxis} />
-            <YAxis stroke="#8b9bb0" tick={{ fontSize: 11 }} tickFormatter={formatYAxis} domain={['auto', 'auto']} />
+            <CartesianGrid strokeDasharray="3 3" stroke="#273647" vertical={false} />
+            <XAxis dataKey={localXKey} stroke="#8f9097" tick={{ fontSize: 11, fontFamily: 'Inter' }} tickFormatter={formatXAxis} />
+            <YAxis stroke="#8f9097" tick={{ fontSize: 11, fontFamily: 'Inter' }} tickFormatter={formatYAxis} domain={['auto', 'auto']} />
             <Tooltip content={<CustomTooltip />} />
-            <Legend iconType="circle" />
-            <Area name={localYKey} type="monotone" dataKey={localYKey} stroke="#3b82f6" strokeWidth={2} fill="url(#areaGradient)" activeDot={{ r: 6 }} />
+            <Legend iconType="circle" wrapperStyle={{ paddingTop: 10, fontSize: 12, fontFamily: 'Inter' }} />
+            <Area name={localYKey} type="monotone" dataKey={localYKey} stroke="#6366F1" strokeWidth={2} fill="url(#areaGradient)" activeDot={{ r: 6 }} />
           </AreaChart>
         </ResponsiveContainer>
       </div>
@@ -363,7 +317,7 @@ export default function ChartView({ chartType, chartConfig, columns, rows }) {
 
   if (localChartType === 'pie' && localXKey && localYKey) {
     return (
-      <div>
+      <div className="w-full">
         {controls}
         <ResponsiveContainer width="100%" height={360}>
           <PieChart>
@@ -377,13 +331,15 @@ export default function ChartView({ chartType, chartConfig, columns, rows }) {
               outerRadius={105}
               paddingAngle={3}
               label={({ name, percent }) => `${formatXAxis(name)} (${(percent * 100).toFixed(0)}%)`}
+              labelLine={false}
+              style={{ fontSize: 11, fontFamily: 'Inter', fill: '#d4e4fa' }}
             >
               {data.map((_, i) => (
-                <Cell key={i} fill={COLORS[i % COLORS.length]} stroke="var(--surface)" strokeWidth={2} />
+                <Cell key={i} fill={COLORS[i % COLORS.length]} stroke="#051424" strokeWidth={2} />
               ))}
             </Pie>
             <Tooltip content={<CustomTooltip />} />
-            <Legend verticalAlign="bottom" height={36} iconType="circle" />
+            <Legend verticalAlign="bottom" height={36} iconType="circle" wrapperStyle={{ fontSize: 12, fontFamily: 'Inter' }} />
           </PieChart>
         </ResponsiveContainer>
       </div>
@@ -392,32 +348,21 @@ export default function ChartView({ chartType, chartConfig, columns, rows }) {
 
   // Fallback to table view with pagination & sorting
   return (
-    <div>
+    <div className="w-full">
       {controls}
-      <div style={{ overflowX: 'auto', border: '1px solid var(--border)', borderRadius: '8px' }}>
-        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.875rem' }}>
+      <div className="overflow-x-auto border border-outline-variant rounded-xl bg-surface-container-lowest">
+        <table className="w-full border-collapse text-body-md text-on-surface">
           <thead>
-            <tr style={{ background: 'var(--surface-2)' }}>
+            <tr className="bg-surface-container-high border-b border-outline-variant">
               {columns.map((col) => (
                 <th
                   key={col}
                   onClick={() => toggleSort(col)}
-                  style={{
-                    textAlign: 'left',
-                    padding: '0.75rem 1rem',
-                    borderBottom: '1px solid var(--border)',
-                    color: 'var(--text)',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                    userSelect: 'none',
-                    transition: 'background-color 0.15s',
-                  }}
-                  onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'rgba(255,255,255,0.05)')}
-                  onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                  className="text-left px-lg py-md font-label-sm text-xs font-semibold uppercase tracking-wider text-on-surface-variant cursor-pointer select-none hover:bg-surface-container-highest/50 transition-colors duration-150"
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
+                  <div className="flex items-center gap-xs">
                     {col}
-                    <span style={{ fontSize: '0.7rem', color: sortColumn === col ? 'var(--accent)' : 'var(--muted)' }}>
+                    <span className={`text-[10px] ${sortColumn === col ? 'text-tertiary font-bold' : 'text-on-surface-variant/40'}`}>
                       {getSortIndicator(col)}
                     </span>
                   </div>
@@ -425,26 +370,18 @@ export default function ChartView({ chartType, chartConfig, columns, rows }) {
               ))}
             </tr>
           </thead>
-          <tbody>
+          <tbody className="divide-y divide-outline-variant/60">
             {paginatedData.map((row, i) => (
               <tr
                 key={i}
-                style={{
-                  background: i % 2 === 0 ? 'transparent' : 'rgba(255,255,255,0.02)',
-                  transition: 'background-color 0.1s',
-                }}
-                onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'rgba(255,255,255,0.03)')}
-                onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = i % 2 === 0 ? 'transparent' : 'rgba(255,255,255,0.02)')}
+                className="hover:bg-surface-container-low/40 transition-colors duration-100"
               >
-                {columns.map((col) => (
+                {columns.map((col, cIdx) => (
                   <td
                     key={col}
-                    style={{
-                      padding: '0.75rem 1rem',
-                      borderBottom: '1px solid var(--border)',
-                      fontFamily: col === columns[0] ? 'inherit' : "'JetBrains Mono', monospace",
-                      color: col === columns[0] ? 'var(--text)' : 'var(--muted)',
-                    }}
+                    className={`px-lg py-md font-body-md text-sm ${
+                      cIdx === 0 ? 'text-on-surface font-medium' : 'font-data-mono text-on-surface-variant'
+                    }`}
                   >
                     {row[col] != null
                       ? typeof row[col] === 'number'
@@ -461,25 +398,23 @@ export default function ChartView({ chartType, chartConfig, columns, rows }) {
 
       {/* Pagination Controls */}
       {totalPages > 1 && (
-        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', marginTop: '1rem', gap: '0.5rem' }}>
-          <span style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>
+        <div className="flex flex-wrap justify-between items-center mt-md gap-md">
+          <span className="font-body-md text-xs text-on-surface-variant">
             Showing {(currentPage - 1) * 10 + 1} - {Math.min(currentPage * 10, sortedData.length)} of {sortedData.length} entries
           </span>
-          <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+          <div className="flex gap-sm items-center">
             <button
-              className="btn btn-secondary"
-              style={{ padding: '0.35rem 0.75rem', fontSize: '0.8rem' }}
+              className="px-md py-sm rounded-lg border border-outline text-on-surface hover:bg-surface-container-highest transition-colors font-body-md text-xs font-medium disabled:opacity-40 disabled:cursor-not-allowed"
               onClick={() => setCurrentPage((p) => Math.max(p - 1, 1))}
               disabled={currentPage === 1}
             >
               Previous
             </button>
-            <span style={{ fontSize: '0.8rem', color: 'var(--text)' }}>
+            <span className="font-body-md text-xs text-on-surface font-medium">
               Page {currentPage} of {totalPages}
             </span>
             <button
-              className="btn btn-secondary"
-              style={{ padding: '0.35rem 0.75rem', fontSize: '0.8rem' }}
+              className="px-md py-sm rounded-lg border border-outline text-on-surface hover:bg-surface-container-highest transition-colors font-body-md text-xs font-medium disabled:opacity-40 disabled:cursor-not-allowed"
               onClick={() => setCurrentPage((p) => Math.min(p + 1, totalPages))}
               disabled={currentPage === totalPages}
             >

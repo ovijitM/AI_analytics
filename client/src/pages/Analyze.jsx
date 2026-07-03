@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { connectionsApi, analyticsApi } from '../api/client';
 import ChartView from '../components/ChartView';
 import Markdown from '../components/Markdown';
@@ -10,604 +10,443 @@ const EXAMPLE_QUESTIONS = [
   'What are the top restaurant categories by revenue?',
 ];
 
+const LOADING_PHASES = [
+  'Parsing natural language analytical intent...',
+  'Scanning schema catalog constraints and tables...',
+  'Compiling secure, read-only SQL script...',
+  'Executing query transaction on database connection...',
+  'Calculating statistics and aggregates...',
+  'Generating interactive Recharts visual plot...',
+  'Formulating executive business summary...',
+];
+
 export default function Analyze() {
   const [connections, setConnections] = useState([]);
   const [connectionId, setConnectionId] = useState('');
   const [question, setQuestion] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [result, setResult] = useState(null);
+  const [messages, setMessages] = useState([]); // chat history
+  const [expandedChart, setExpandedChart] = useState(null); // focused analysis
+  const [loadingPhase, setLoadingPhase] = useState(0);
 
-  // Schema explorer states
-  const [schema, setSchema] = useState(null);
-  const [loadingSchema, setLoadingSchema] = useState(false);
-  const [showSchema, setShowSchema] = useState(true);
-  const [expandedTables, setExpandedTables] = useState({});
+  // Drag-to-resize states
+  const [leftWidth, setLeftWidth] = useState(60); // left panel percentage
+  const [isResizing, setIsResizing] = useState(false);
+  const chatScrollRef = useRef(null);
 
-  // Workspace tab state
-  const [activeTab, setActiveTab] = useState('visual');
+  const loadWorkspaceData = () => {
+    Promise.all([connectionsApi.list(), analyticsApi.history()])
+      .then(([connRes, histRes]) => {
+        setConnections(connRes.data.connections);
+        if (connRes.data.connections.length && !connectionId) {
+          setConnectionId(connRes.data.connections[0]._id);
+        }
+        
+        // Reconstruct chat history
+        const sorted = [...histRes.data.analyses].reverse();
+        const formattedMessages = [];
+        sorted.forEach(a => {
+          formattedMessages.push({ id: a._id + '_user', type: 'user', text: a.question });
+          if (a.type === 'chat') {
+            formattedMessages.push({ id: a._id, type: 'chat', text: a.summary });
+          } else {
+            formattedMessages.push({ id: a._id, type: 'analytics', result: a });
+          }
+        });
+        setMessages(formattedMessages);
+        
+        // Auto scroll to bottom
+        setTimeout(() => {
+          if (chatScrollRef.current) {
+            chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
+          }
+        }, 100);
+      })
+      .catch((err) => console.error('Failed to load workspace logs', err));
+  };
 
   useEffect(() => {
-    connectionsApi.list().then(({ data }) => {
-      setConnections(data.connections);
-      if (data.connections.length) setConnectionId(data.connections[0]._id);
-    });
+    loadWorkspaceData();
   }, []);
 
-  // Fetch schema when active database changes
+  // Cycle loader progress strings
   useEffect(() => {
-    if (!connectionId) return;
-    setLoadingSchema(true);
-    connectionsApi.schema(connectionId)
-      .then(({ data }) => {
-        setSchema(data.schema);
-        setExpandedTables({});
-      })
-      .catch((err) => {
-        console.error('Failed to load schema', err);
-      })
-      .finally(() => {
-        setLoadingSchema(false);
-      });
-  }, [connectionId]);
-
-  // Group columns by table names for schema browser
-  const groupedSchema = useMemo(() => {
-    if (!schema) return {};
-    const groups = {};
-    if (schema.tables) {
-      schema.tables.forEach((t) => {
-        groups[t.table_name] = [];
-      });
+    let interval;
+    if (loading) {
+      setLoadingPhase(0);
+      interval = setInterval(() => {
+        setLoadingPhase((p) => (p + 1) % LOADING_PHASES.length);
+      }, 1200);
     }
-    if (schema.columns) {
-      schema.columns.forEach((col) => {
-        if (!groups[col.table_name]) {
-          groups[col.table_name] = [];
-        }
-        groups[col.table_name].push({
-          name: col.column_name,
-          type: col.data_type,
-        });
-      });
-    }
-    return groups;
-  }, [schema]);
+    return () => {
+      if (interval) clearInterval(interval);
+    };
+  }, [loading]);
 
-  const handleAsk = async (e) => {
-    e.preventDefault();
-    if (!connectionId || !question.trim()) return;
+  // Drag divider mouse listeners
+  useEffect(() => {
+    const handleMouseMove = (e) => {
+      if (!isResizing) return;
+      const workspace = document.getElementById('analyze-workspace-container');
+      if (!workspace) return;
+      const rect = workspace.getBoundingClientRect();
+      const relativeX = e.clientX - rect.left;
+      let newPercentage = (relativeX / rect.width) * 100;
+      
+      // Enforce healthy min/max widths
+      if (newPercentage < 40) newPercentage = 40;
+      if (newPercentage > 85) newPercentage = 85;
+      
+      setLeftWidth(newPercentage);
+    };
+
+    const handleMouseUp = () => {
+      setIsResizing(false);
+    };
+
+    if (isResizing) {
+      window.addEventListener('mousemove', handleMouseMove);
+      window.addEventListener('mouseup', handleMouseUp);
+    }
+
+    return () => {
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+    };
+  }, [isResizing]);
+
+  const handleAsk = async (e, directQuestion = null) => {
+    e?.preventDefault();
+    const q = (directQuestion || question).trim();
+    if (!connectionId || !q) return;
+    
+    // Add user message optimistically
+    const tempUserId = Date.now() + '_user';
+    setMessages(prev => [...prev, { id: tempUserId, type: 'user', text: q }]);
+    setQuestion('');
     setLoading(true);
     setError('');
-    setResult(null);
+    
+    setTimeout(() => {
+      if (chatScrollRef.current) {
+        chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
+      }
+    }, 50);
+
     try {
-      const { data } = await analyticsApi.ask({ connectionId, question: question.trim() });
-      setResult(data.analysis);
-      setActiveTab('visual'); // Default back to visual tab on query success
+      const { data } = await analyticsApi.ask({ connectionId, question: q });
+      
+      if (data.response?.type === 'chat') {
+        setMessages(prev => [...prev, { id: data.response.id, type: 'chat', text: data.response.message }]);
+      } else {
+        const analysis = data.response?.analysis || data.analysis;
+        setMessages(prev => [...prev, { id: analysis.id || analysis._id, type: 'analytics', result: analysis }]);
+        setExpandedChart(analysis); // auto-expand new charts
+      }
     } catch (err) {
       setError(err.response?.data?.error || 'Analysis failed');
     } finally {
       setLoading(false);
+      setTimeout(() => {
+        if (chatScrollRef.current) {
+          chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
+        }
+      }, 50);
     }
   };
 
-  const toggleTable = (tableName) => {
-    setExpandedTables((prev) => ({
-      ...prev,
-      [tableName]: !prev[tableName],
-    }));
-  };
+  return (
+    <>
+      <style>{`
+        @keyframes progress-move {
+          0% { left: -100%; width: 50%; }
+          50% { width: 70%; }
+          100% { left: 100%; width: 50%; }
+        }
+        .animate-progress-bar { animation: progress-move 2s infinite linear; }
+        .chat-scroll-area { scroll-behavior: smooth; }
+      `}</style>
 
-  // 1. Schema Explorer JSX block
-  const schemaExplorer = (
-    <div
-      style={{
-        width: '260px',
-        background: 'var(--surface)',
-        borderRight: '1px solid var(--border)',
-        display: 'flex',
-        flexDirection: 'column',
-        height: '100%',
-        flexShrink: 0,
-        borderRadius: 'var(--radius) 0 0 var(--radius)',
-        boxShadow: '4px 0 16px rgba(0,0,0,0.15)',
-      }}
-    >
-      <div
-        style={{
-          padding: '1rem',
-          borderBottom: '1px solid var(--border)',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          background: 'rgba(255,255,255,0.01)',
-        }}
-      >
-        <h3 style={{ margin: 0, fontSize: '0.85rem', fontWeight: 700, color: 'white', display: 'flex', alignItems: 'center', gap: '0.5rem', letterSpacing: '0.5px', textTransform: 'uppercase' }}>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-            <ellipse cx="12" cy="5" rx="9" ry="3"/>
-            <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/>
-            <path d="M3 12c0 1.66 4 3 9 3s9-1.34 9-3"/>
-          </svg>
-          Schema Explorer
-        </h3>
-        <button
-          onClick={() => setShowSchema(false)}
-          style={{ background: 'transparent', border: 'none', color: 'var(--muted)', cursor: 'pointer', fontSize: '0.8rem', padding: '0.2rem' }}
-          title="Hide Sidebar"
-        >
-          ✕
-        </button>
-      </div>
+      {/* Full viewport layout */}
+      <div className="fixed inset-0 md:left-64 top-0 bottom-0 right-0 flex flex-col overflow-hidden" style={{ paddingBottom: '88px' }}>
+        
+        {/* Error Alert */}
+        {error && (
+          <div className="mx-xl mt-lg shrink-0 bg-error-container/20 border border-error/40 text-[#ffb4ab] rounded-lg px-md py-sm font-body-md text-sm flex items-center gap-xs animate-in fade-in z-50">
+            <span className="material-symbols-outlined text-base">error</span>
+            {error}
+          </div>
+        )}
 
-      <div className="custom-scroll" style={{ flex: 1, overflowY: 'auto', padding: '1rem' }}>
-        {loadingSchema ? (
-          <p style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>Loading schema...</p>
-        ) : Object.keys(groupedSchema).length === 0 ? (
-          <p style={{ fontSize: '0.8rem', color: 'var(--muted)', textAlign: 'center', marginTop: '2rem' }}>
-            No tables found. Add schema items or check database permissions.
-          </p>
-        ) : (
-          Object.entries(groupedSchema).map(([tableName, cols]) => {
-            const isExpanded = expandedTables[tableName];
-            return (
-              <div key={tableName} style={{ marginBottom: '0.4rem' }}>
-                <div
-                  onClick={() => toggleTable(tableName)}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '0.45rem 0.6rem',
-                    background: isExpanded ? 'rgba(59,130,246,0.1)' : 'var(--surface-2)',
-                    border: isExpanded ? '1px solid rgba(59,130,246,0.3)' : '1px solid var(--border)',
-                    borderRadius: '6px',
-                    cursor: 'pointer',
-                    fontSize: '0.8rem',
-                    fontWeight: 600,
-                    color: isExpanded ? 'white' : 'var(--text)',
-                    transition: 'all 0.15s',
-                  }}
-                  onMouseEnter={(e) => {
-                    if (!isExpanded) e.currentTarget.style.backgroundColor = 'rgba(255,255,255,0.02)';
-                  }}
-                  onMouseLeave={(e) => {
-                    if (!isExpanded) e.currentTarget.style.backgroundColor = 'var(--surface-2)';
-                  }}
-                >
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke={isExpanded ? 'var(--accent)' : 'var(--muted)'} strokeWidth="2.5">
-                      <rect x="3" y="3" width="18" height="18" rx="2" />
-                      <line x1="9" y1="3" x2="9" y2="21" />
-                    </svg>
-                    {tableName}
-                  </span>
-                  <span style={{ fontSize: '0.7rem', color: 'var(--muted)' }}>{isExpanded ? '▼' : '▶'}</span>
-                </div>
-
-                {isExpanded && (
-                  <div style={{ paddingLeft: '0.75rem', marginTop: '0.2rem', borderLeft: '1px dashed var(--border)', marginLeft: '0.5rem' }}>
-                    {cols.map((col) => (
-                      <div
-                        key={col.name}
-                        style={{
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          padding: '0.25rem 0.4rem',
-                          fontSize: '0.75rem',
-                          color: 'var(--muted)',
-                        }}
+        <div id="analyze-workspace-container" className="flex-1 overflow-hidden px-xl pt-xl flex gap-gutter relative">
+          
+          {/* ══ LEFT COLUMN: Chat History ══ */}
+          <div 
+            className="flex flex-col gap-gutter overflow-hidden h-full transition-[width] duration-75 relative rounded-xl border border-[#334155] bg-[#0f172a]/50"
+            style={{ width: expandedChart ? `${leftWidth}%` : '100%' }}
+          >
+            <div ref={chatScrollRef} className="flex-1 overflow-y-auto chat-scroll-area p-xl flex flex-col gap-lg">
+              
+              {messages.length === 0 && !loading && (
+                <div className="flex-1 flex flex-col items-center justify-center animate-in fade-in duration-200">
+                  <div className="relative w-16 h-16 flex items-center justify-center mb-lg">
+                    <div className="absolute inset-0 rounded-full animate-spin" style={{ animationDuration: '8s', border: '2px dashed rgba(137,206,255,0.25)' }} />
+                    <div className="absolute inset-2 rounded-full" style={{ background: 'linear-gradient(135deg, rgba(99,102,241,0.2), rgba(0,138,196,0.2))', border: '1px solid rgba(99,102,241,0.3)' }} />
+                    <span className="material-symbols-outlined text-3xl relative z-10" style={{ fontVariationSettings: "'FILL' 1", color: '#89ceff' }}>auto_awesome</span>
+                  </div>
+                  <h2 className="font-headline-lg text-2xl font-bold tracking-tight mb-sm text-center" style={{ background: 'linear-gradient(135deg, #dae2f8 0%, #89ceff 100%)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>
+                    AI Business Analyst
+                  </h2>
+                  <p className="font-body-md text-sm text-on-surface-variant leading-relaxed max-w-[480px] text-center mb-xl">
+                    Select a connection and type a natural language question below. The system will compile SQL and visualize key findings automatically.
+                  </p>
+                  
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-sm w-full max-w-[700px]">
+                    {EXAMPLE_QUESTIONS.map((q, i) => (
+                      <button
+                        key={q}
+                        onClick={() => handleAsk(null, q)}
+                        className="group flex flex-col items-start gap-sm p-md rounded-xl text-left transition-all duration-200 hover:scale-[1.01] active:scale-[0.99]"
+                        style={{ background: 'rgba(28,43,60,0.6)', border: '1px solid rgba(69,71,76,0.4)' }}
+                        onMouseEnter={(e) => { e.currentTarget.style.borderColor = 'rgba(99,102,241,0.45)'; e.currentTarget.style.background = 'rgba(99,102,241,0.08)'; }}
+                        onMouseLeave={(e) => { e.currentTarget.style.borderColor = 'rgba(69,71,76,0.4)'; e.currentTarget.style.background = 'rgba(28,43,60,0.6)'; }}
                       >
-                        <span style={{ fontFamily: "'JetBrains Mono', monospace", color: 'var(--text)' }}>{col.name}</span>
-                        <span style={{ opacity: 0.65, fontSize: '0.7rem' }}>{col.type}</span>
-                      </div>
+                        <div className="flex items-center justify-between w-full">
+                          <span className="font-data-mono text-[10px] font-bold px-xs py-[2px] rounded" style={{ color: '#89ceff', background: 'rgba(0,138,196,0.12)', border: '1px solid rgba(0,138,196,0.2)' }}>
+                            Q{i + 1}
+                          </span>
+                          <span className="material-symbols-outlined text-[14px] opacity-0 group-hover:opacity-100 transition-opacity" style={{ color: '#89ceff' }}>
+                            north_east
+                          </span>
+                        </div>
+                        <p className="w-full font-body-md text-xs font-semibold text-on-surface-variant group-hover:text-on-surface transition-colors leading-relaxed">
+                          {q}
+                        </p>
+                      </button>
                     ))}
                   </div>
-                )}
-              </div>
-            );
-          })
-        )}
-      </div>
-    </div>
-  );
+                </div>
+              )}
 
-  // 2. Welcome onboarding JSX block
-  const welcomePlaceholder = (
-    <div
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        flex: 1,
-        textAlign: 'center',
-        padding: '2rem',
-        color: 'var(--muted)',
-      }}
-    >
-      <div
-        style={{
-          width: '64px',
-          height: '64px',
-          borderRadius: '50%',
-          background: 'rgba(59, 130, 246, 0.1)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          marginBottom: '1.5rem',
-          border: '1px solid rgba(59, 130, 246, 0.2)',
-        }}
-      >
-        <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" strokeWidth="2.5">
-          <ellipse cx="12" cy="5" rx="9" ry="3"/>
-          <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/>
-          <path d="M3 12c0 1.66 4 3 9 3s9-1.34 9-3"/>
-        </svg>
-      </div>
-      <h2 style={{ color: 'white', margin: '0 0 0.5rem', fontSize: '1.5rem', fontWeight: 700 }}>AI Business Analyst Worksheet</h2>
-      <p style={{ maxWidth: '520px', margin: '0 0 2rem', lineHeight: 1.6, fontSize: '0.95rem' }}>
-        Select your database source, review the schema catalog on the left, and enter a natural language business query. The system will compile the SQL query and visualize key findings automatically.
-      </p>
-    </div>
-  );
+              {/* Chat Messages */}
+              {messages.map((msg, idx) => {
+                if (msg.type === 'user') {
+                  return (
+                    <div key={msg.id || idx} className="flex justify-end animate-in slide-in-from-right-4 fade-in duration-300">
+                      <div className="max-w-[75%] bg-[#6366F1] text-white px-lg py-sm rounded-2xl rounded-tr-sm shadow-lg font-body-md text-sm leading-relaxed">
+                        {msg.text}
+                      </div>
+                    </div>
+                  );
+                }
+                
+                if (msg.type === 'chat') {
+                  return (
+                    <div key={msg.id || idx} className="flex justify-start gap-sm animate-in slide-in-from-left-4 fade-in duration-300">
+                      <div className="w-8 h-8 rounded-full bg-[#1e293b] border border-[#334155] flex items-center justify-center shrink-0 mt-1 shadow-md">
+                        <span className="material-symbols-outlined text-[#89ceff] text-[16px]">auto_awesome</span>
+                      </div>
+                      <div className="max-w-[85%] bg-[#1E293B]/80 border border-[#334155] text-on-surface px-lg py-md rounded-2xl rounded-tl-sm shadow-lg font-body-md text-sm leading-relaxed backdrop-blur-md">
+                        <Markdown content={msg.text} />
+                      </div>
+                    </div>
+                  );
+                }
 
-  // 3. Diagnostic KPI Cards JSX block
-  const kpiStats = result ? (
-    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(165px, 1fr))', gap: '1rem', marginBottom: '1.25rem' }}>
-      <div className="card" style={{ padding: '0.75rem 1rem', display: 'flex', flexDirection: 'column', gap: '0.15rem' }}>
-        <span style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>Active Database</span>
-        <span style={{ fontSize: '0.95rem', fontWeight: 700, color: 'white', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-          <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: 'var(--success)' }} />
-          {connections.find(c => c._id === connectionId)?.name || 'Linked Source'}
-        </span>
-      </div>
+                if (msg.type === 'analytics') {
+                  const res = msg.result;
+                  const suggestions = res.suggestions?.length ? res.suggestions : [
+                    'Show a detailed table breakdown',
+                    'Compare this to previous period'
+                  ];
 
-      <div className="card" style={{ padding: '0.75rem 1rem', display: 'flex', flexDirection: 'column', gap: '0.15rem' }}>
-        <span style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>Rows Retrieved</span>
-        <span style={{ fontSize: '0.95rem', fontWeight: 700, color: 'white' }}>
-          {result.rowCount?.toLocaleString() || 0} entries
-        </span>
-      </div>
+                  return (
+                    <div key={res.id || res._id} className="flex justify-start gap-sm animate-in slide-in-from-left-4 fade-in duration-300">
+                      <div className="w-8 h-8 rounded-full bg-[#1e293b] border border-[#334155] flex items-center justify-center shrink-0 mt-1 shadow-md">
+                        <span className="material-symbols-outlined text-[#89ceff] text-[16px]">bar_chart</span>
+                      </div>
+                      <div className="max-w-[90%] md:max-w-[85%] bg-[#1E293B]/90 border border-[#334155] rounded-2xl rounded-tl-sm shadow-[0_4px_24px_rgba(2,6,23,0.4)] overflow-hidden flex flex-col backdrop-blur-xl">
+                        
+                        <div className="p-md border-b border-[#334155]/60 bg-[#0f172a]/40">
+                          <h4 className="font-title-md text-sm font-semibold text-on-surface mb-xs flex items-center gap-xs">
+                            <span className="w-2 h-2 rounded-full bg-[#10b981]"></span> Data Analyzed
+                          </h4>
+                          <div className="font-body-md text-sm text-on-surface-variant line-clamp-2">
+                            <Markdown content={res.summary.split('\n')[0]} />
+                          </div>
+                        </div>
+                        
+                        <div className="h-[220px] w-full bg-[#0a0f18] p-sm pointer-events-none relative overflow-hidden flex items-center justify-center">
+                          <div className="absolute inset-0 opacity-50 scale-105">
+                            <ChartView chartType={res.chartType} chartConfig={res.chartConfig} columns={res.columns} rows={res.rows} />
+                          </div>
+                          {/* Overlay gradient */}
+                          <div className="absolute inset-0 bg-gradient-to-t from-[#0a0f18] via-transparent to-transparent opacity-80" />
+                          <button 
+                            onClick={() => setExpandedChart(res)}
+                            className="relative z-10 pointer-events-auto bg-[#6366F1] hover:bg-[#4f46e5] text-white px-lg py-sm rounded-full shadow-xl font-title-md text-sm font-bold flex items-center gap-sm transition-transform hover:scale-105"
+                          >
+                            Expand Full Chart
+                            <span className="material-symbols-outlined text-[18px]">open_in_full</span>
+                          </button>
+                        </div>
+                        
+                        <div className="p-sm bg-[#1e293b] border-t border-[#334155]/60">
+                          <div className="flex flex-wrap gap-xs">
+                            {suggestions.slice(0, 3).map((s, i) => (
+                              <button 
+                                key={i}
+                                onClick={() => handleAsk(null, s)}
+                                className="bg-[#0f172a] hover:bg-[#334155] text-on-surface-variant hover:text-on-surface text-[11px] font-semibold px-sm py-1 rounded-full border border-[#334155] transition-colors truncate max-w-[200px]"
+                              >
+                                {s}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
 
-      <div className="card" style={{ padding: '0.75rem 1rem', display: 'flex', flexDirection: 'column', gap: '0.15rem' }}>
-        <span style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>Suggested Visual</span>
-        <span style={{ fontSize: '0.95rem', fontWeight: 700, color: 'white', textTransform: 'uppercase' }}>
-          {result.chartType || 'TABLE'}
-        </span>
-      </div>
+                      </div>
+                    </div>
+                  );
+                }
+                return null;
+              })}
 
-      <div className="card" style={{ padding: '0.75rem 1rem', display: 'flex', flexDirection: 'column', gap: '0.15rem' }}>
-        <span style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>Dialect</span>
-        <span style={{ fontSize: '0.95rem', fontWeight: 700, color: 'white', textTransform: 'uppercase' }}>
-          {connections.find(c => c._id === connectionId)?.type || 'SQL'}
-        </span>
-      </div>
-    </div>
-  ) : null;
+              {loading && (
+                <div className="flex justify-start gap-sm animate-in fade-in">
+                   <div className="w-8 h-8 rounded-full bg-[#1e293b] border border-[#334155] flex items-center justify-center shrink-0 mt-1 shadow-md">
+                      <span className="material-symbols-outlined text-[#89ceff] text-[16px] animate-pulse">auto_awesome</span>
+                   </div>
+                   <div className="bg-[#1E293B]/80 border border-[#334155] px-lg py-sm rounded-2xl rounded-tl-sm flex flex-col gap-sm min-w-[240px]">
+                      <div className="flex items-center gap-1 opacity-60">
+                        <span className="w-1.5 h-1.5 bg-[#89ceff] rounded-full animate-bounce" style={{ animationDelay: '0ms' }} />
+                        <span className="w-1.5 h-1.5 bg-[#89ceff] rounded-full animate-bounce" style={{ animationDelay: '150ms' }} />
+                        <span className="w-1.5 h-1.5 bg-[#89ceff] rounded-full animate-bounce" style={{ animationDelay: '300ms' }} />
+                      </div>
+                      <p className="font-body-md text-xs text-[#89ceff]">{LOADING_PHASES[loadingPhase]}</p>
+                   </div>
+                </div>
+              )}
+            </div>
+          </div>
 
-  // 4. Tabbed Workspace Card
-  const workspaceTabsCard = result ? (
-    <div className="card" style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          borderBottom: '1px solid var(--border)',
-          marginBottom: '1.25rem',
-          paddingBottom: '0.5rem',
-        }}
-      >
-        {/* Workspace Mode Tabs */}
-        <div style={{ display: 'flex', gap: '0.35rem', background: 'rgba(0,0,0,0.15)', padding: '2px', borderRadius: '6px', border: '1px solid var(--border)' }}>
-          {[
-            { id: 'visual', label: 'Visualization Plot' },
-            { id: 'data', label: 'Raw Data Grid' },
-            { id: 'sql', label: 'Generated SQL' },
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              style={{
-                padding: '0.35rem 0.75rem',
-                fontSize: '0.8rem',
-                fontWeight: 600,
-                background: activeTab === tab.id ? 'var(--accent)' : 'transparent',
-                color: activeTab === tab.id ? 'white' : 'var(--muted)',
-                border: 'none',
-                borderRadius: '4px',
-                cursor: 'pointer',
-                transition: 'background 0.15s, color 0.15s',
-              }}
-              onClick={() => setActiveTab(tab.id)}
+          {/* ══ DRAGGABLE DIVIDER ══ */}
+          {expandedChart && (
+            <div
+              onMouseDown={() => setIsResizing(true)}
+              className="w-[6px] hover:w-[10px] h-full cursor-col-resize flex-shrink-0 transition-all select-none flex items-center justify-center group z-20"
+              style={{ background: isResizing ? 'rgba(137,206,255,0.15)' : 'transparent' }}
             >
-              {tab.label}
-            </button>
-          ))}
+              <div className="w-[2px] h-20 rounded bg-outline-variant/60 group-hover:bg-tertiary/80 transition-colors" />
+            </div>
+          )}
+
+          {/* ══ RIGHT COLUMN: Expanded Chart Area ══ */}
+          {expandedChart && (
+            <div 
+              className="flex flex-col overflow-hidden h-full flex-shrink-0 bg-[#1E293B] border border-[#334155] rounded-xl shadow-[0_4px_24px_rgba(2,6,23,0.4)] relative animate-in slide-in-from-right-8 duration-300"
+              style={{ width: `${100 - leftWidth}%` }}
+            >
+              <div className="px-lg py-sm border-b border-[#334155] flex items-center justify-between shrink-0 bg-[#0f172a]/60 backdrop-blur-md z-10 relative">
+                <div className="min-w-0 pr-md">
+                  <h3 className="font-title-md text-sm text-on-surface font-bold truncate">Analytics View</h3>
+                  <p className="font-body-md text-xs text-on-surface-variant mt-[2px] truncate">{expandedChart.question}</p>
+                </div>
+                <button
+                  onClick={() => setExpandedChart(null)}
+                  className="w-8 h-8 rounded hover:bg-[#334155] text-on-surface-variant hover:text-white flex items-center justify-center transition-colors shrink-0"
+                >
+                  <span className="material-symbols-outlined text-[20px]">close</span>
+                </button>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-lg flex flex-col gap-xl">
+                <div className="w-full min-h-[420px] shrink-0 relative z-0">
+                  <ChartView chartType={expandedChart.chartType} chartConfig={expandedChart.chartConfig} columns={expandedChart.columns} rows={expandedChart.rows} />
+                </div>
+                
+                <div className="bg-[#0f172a]/50 border border-[#334155] rounded-xl p-md">
+                  <div className="flex items-center gap-sm mb-sm border-b border-[#334155] pb-sm">
+                    <span className="material-symbols-outlined text-[#89ceff] text-[18px]" style={{ fontVariationSettings: "'FILL' 1" }}>psychology</span>
+                    <h3 className="font-title-md text-sm font-bold" style={{ background: 'linear-gradient(135deg, #bec7db 0%, #89ceff 100%)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>
+                      Executive Insights
+                    </h3>
+                  </div>
+                  <div className="font-body-md text-sm text-on-surface-variant leading-relaxed">
+                    <Markdown content={expandedChart.summary} />
+                  </div>
+                </div>
+
+                <div className="bg-[#0f172a]/50 border border-[#334155] rounded-xl p-md">
+                   <details className="group">
+                      <summary className="flex items-center justify-between cursor-pointer list-none font-title-md text-sm font-semibold text-on-surface-variant group-hover:text-on-surface transition-colors">
+                        <div className="flex items-center gap-sm">
+                          <span className="material-symbols-outlined text-[#6366F1] text-[18px]">database</span>
+                          View SQL Query
+                        </div>
+                        <span className="material-symbols-outlined group-open:rotate-180 transition-transform">expand_more</span>
+                      </summary>
+                      <div className="pt-sm mt-sm border-t border-[#334155]">
+                        <pre className="font-data-mono text-xs text-[#89ceff] bg-[#090e17] p-sm rounded border border-[#334155] overflow-x-auto">
+                          {expandedChart.sql}
+                        </pre>
+                      </div>
+                   </details>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
-      <div className="custom-scroll" style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0, overflowY: 'auto' }}>
-        {activeTab === 'visual' && (
-          <ChartView
-            chartType={result.chartType}
-            chartConfig={result.chartConfig}
-            columns={result.columns}
-            rows={result.rows}
-          />
-        )}
-
-        {activeTab === 'data' && (
-          <ChartView
-            chartType="table"
-            chartConfig={null}
-            columns={result.columns}
-            rows={result.rows}
-          />
-        )}
-
-        {activeTab === 'sql' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', height: '100%' }}>
-            <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--muted)' }}>
-              This query was automatically structured and run safely on your target connection:
-            </p>
-            <pre
-              style={{
-                margin: 0,
-                padding: '1.25rem',
-                background: 'var(--surface-2)',
-                borderRadius: '8px',
-                overflow: 'auto',
-                fontFamily: "'JetBrains Mono', monospace",
-                fontSize: '0.8rem',
-                lineHeight: 1.6,
-                border: '1px solid var(--border)',
-                flex: 1,
-              }}
+      {/* Fixed Bottom Chat Bar */}
+      <div className="fixed bottom-0 left-0 md:left-64 right-0 z-30" style={{ background: 'linear-gradient(to top, rgba(15,23,42,1) 60%, transparent)', padding: '12px 24px 16px' }}>
+        <div className="relative w-full max-w-[896px] mx-auto group">
+          <div className="absolute inset-0 bg-gradient-to-r from-[#6366F1]/20 to-[#008ac4]/20 blur-xl rounded-full opacity-50 group-focus-within:opacity-100 transition-opacity duration-500" />
+          <form
+            onSubmit={handleAsk}
+            className="relative flex items-center gap-md px-lg py-sm rounded-full focus-within:shadow-[0_0_20px_rgba(137,206,255,0.15)] transition-all duration-300"
+            style={{ background: 'rgba(30,41,59,0.95)', border: '1px solid rgba(51,65,85,0.7)', backdropFilter: 'blur(20px)' }}
+            onFocus={(e) => { e.currentTarget.style.borderColor = 'rgba(137,206,255,0.4)'; }}
+            onBlur={(e) => { e.currentTarget.style.borderColor = 'rgba(51,65,85,0.7)'; }}
+          >
+            <select
+              value={connectionId}
+              onChange={(e) => setConnectionId(e.target.value)}
+              className="border rounded-full text-on-surface px-md py-1.5 font-body-md text-xs font-medium outline-none cursor-pointer max-w-[140px] sm:max-w-[180px] truncate shrink-0 focus:border-tertiary"
+              style={{ background: 'rgba(15,23,42,0.8)', borderColor: 'rgba(51,65,85,0.6)' }}
             >
-              {result.sql}
-            </pre>
-          </div>
-        )}
-      </div>
-    </div>
-  ) : null;
+              {connections.length === 0 && <option value="">No connections</option>}
+              {connections.map((c) => (
+                <option key={c._id} value={c._id}>{c.name}</option>
+              ))}
+            </select>
 
-  return (
-    <div style={{ display: 'flex', height: 'calc(100vh - 120px)', position: 'relative', overflow: 'hidden' }}>
-      <style>{`
-        @keyframes spin {
-          to { transform: rotate(360deg); }
-        }
-        .split-container {
-          display: grid;
-          grid-template-columns: 1fr 1.2fr;
-          gap: 1.5rem;
-          flex: 1;
-          min-height: 0;
-          height: 100%;
-          overflow: hidden;
-          margin-bottom: 1rem;
-        }
-        @media (max-width: 950px) {
-          .split-container {
-            grid-template-columns: 1fr !important;
-            overflow-y: auto !important;
-          }
-        }
-        /* Thin elegant scrollbars for dashboard */
-        .custom-scroll::-webkit-scrollbar {
-          width: 6px;
-          height: 6px;
-        }
-        .custom-scroll::-webkit-scrollbar-track {
-          background: transparent;
-        }
-        .custom-scroll::-webkit-scrollbar-thumb {
-          background: var(--border);
-          border-radius: 4px;
-        }
-        .custom-scroll::-webkit-scrollbar-thumb:hover {
-          background: var(--muted);
-        }
-      `}</style>
+            <input
+              type="text"
+              value={question}
+              onChange={(e) => setQuestion(e.target.value)}
+              placeholder="Ask a question about your database... e.g., 'hello' or 'Show me order volume'"
+              required
+              disabled={loading}
+              className="flex-1 min-w-0 bg-transparent border-none focus:ring-0 text-on-surface font-body-md text-sm placeholder-on-surface-variant/50 focus:outline-none"
+            />
 
-      {/* Collapsible left database schema bar */}
-      {showSchema && schemaExplorer}
-
-      {/* Main interactive panel */}
-      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0, height: '100%', overflowY: 'hidden', paddingLeft: showSchema ? '1.5rem' : 0 }}>
-        {connections.length === 0 ? (
-          <div className="card">
-            <p style={{ color: 'var(--muted)' }}>
-              You need at least one database connection. Add one in the Connections page first.
-            </p>
-          </div>
-        ) : (
-          <>
-            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0, height: '100%', overflowY: 'hidden', paddingBottom: '1rem' }}>
-              {result ? (
-                <>
-                  {kpiStats}
-                  <div className="split-container">
-                    {/* Left Column: Markdown Summary */}
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', height: '100%', minHeight: 0 }}>
-                      <div className="card" style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', borderBottom: '1px solid var(--border)', paddingBottom: '0.5rem', flexShrink: 0 }}>
-                          <h2 style={{ margin: 0, fontSize: '1.1rem', color: 'white', fontWeight: 700 }}>Executive Summary</h2>
-                          <span style={{ fontSize: '0.75rem', color: 'var(--muted)', background: 'var(--surface-2)', padding: '0.2rem 0.5rem', borderRadius: '4px', border: '1px solid var(--border)' }}>
-                            AI Insights
-                          </span>
-                        </div>
-                        <div className="custom-scroll" style={{ flex: 1, overflowY: 'auto' }}>
-                          <Markdown content={result.summary} />
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Right Column: Tabbed interactive workspace */}
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', height: '100%', minHeight: 0 }}>
-                      {workspaceTabsCard}
-                    </div>
-                  </div>
-                </>
-              ) : (
-                welcomePlaceholder
-              )}
-            </div>
-
-            {/* Sticky Bottom Area: Errors & Chat Input Box */}
-            <div
-              style={{
-                position: 'sticky',
-                bottom: 0,
-                background: 'linear-gradient(to top, var(--bg) 80%, transparent)',
-                paddingTop: '1.5rem',
-                paddingBottom: '0.5rem',
-                zIndex: 10,
-                flexShrink: 0,
-              }}
+            <button
+              type="submit"
+              disabled={loading || (!question.trim() && !loading)}
+              className="shrink-0 rounded-full p-xs flex items-center justify-center transition-colors disabled:opacity-40"
+              style={{ background: 'rgba(30,41,59,0.8)', border: '1px solid rgba(51,65,85,0.6)' }}
             >
-              {error && <div className="error-banner" style={{ maxWidth: '850px', margin: '0 auto 1rem' }}>{error}</div>}
-
-              {/* Example Suggestions */}
-              {!result && !loading && (
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', justifyContent: 'center', marginBottom: '1rem' }}>
-                  {EXAMPLE_QUESTIONS.map((q) => (
-                    <button
-                      key={q}
-                      type="button"
-                      className="btn btn-secondary"
-                      style={{ padding: '0.35rem 0.75rem', fontSize: '0.75rem', borderRadius: '20px' }}
-                      onClick={() => setQuestion(q)}
-                    >
-                      {q}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              <form onSubmit={handleAsk} style={{ maxWidth: '850px', margin: '0 auto' }}>
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    background: 'var(--surface)',
-                    border: '1px solid var(--border)',
-                    borderRadius: '24px',
-                    padding: '0.4rem 0.5rem 0.4rem 1rem',
-                    gap: '0.75rem',
-                    boxShadow: 'var(--shadow)',
-                  }}
-                >
-                  {/* Database Catalog Sidebar Toggle */}
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    onClick={() => setShowSchema(!showSchema)}
-                    style={{
-                      padding: '0.4rem 0.75rem',
-                      borderRadius: '16px',
-                      fontSize: '0.8rem',
-                      background: showSchema ? 'rgba(59,130,246,0.1)' : 'var(--surface-2)',
-                      borderColor: showSchema ? 'var(--accent)' : 'var(--border)',
-                      color: showSchema ? 'white' : 'var(--muted)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '0.35rem',
-                    }}
-                    title="Toggle Schema Explorer Sidebar"
-                  >
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                      <ellipse cx="12" cy="5" rx="9" ry="3"/>
-                      <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/>
-                    </svg>
-                    {showSchema ? 'Hide Catalog' : 'Catalog'}
-                  </button>
-
-                  {/* Database Picker Dropdown */}
-                  <select
-                    value={connectionId}
-                    onChange={(e) => setConnectionId(e.target.value)}
-                    style={{
-                      background: 'var(--surface-2)',
-                      border: '1px solid var(--border)',
-                      borderRadius: '16px',
-                      color: 'var(--text)',
-                      padding: '0.4rem 0.75rem',
-                      fontSize: '0.8rem',
-                      outline: 'none',
-                      cursor: 'pointer',
-                      maxWidth: '160px',
-                    }}
-                  >
-                    {connections.map((c) => (
-                      <option key={c._id} value={c._id}>
-                        {c.name} ({c.type})
-                      </option>
-                    ))}
-                  </select>
-
-                  {/* Input Text Box */}
-                  <input
-                    type="text"
-                    value={question}
-                    onChange={(e) => setQuestion(e.target.value)}
-                    placeholder="Ask a question about database tables or aggregates..."
-                    style={{
-                      flex: 1,
-                      background: 'transparent',
-                      border: 'none',
-                      color: 'var(--text)',
-                      fontSize: '0.95rem',
-                      outline: 'none',
-                      padding: '0.5rem 0',
-                    }}
-                    required
-                    disabled={loading}
-                  />
-
-                  {/* Submit Button */}
-                  <button
-                    type="submit"
-                    className="btn btn-primary"
-                    style={{
-                      borderRadius: '50%',
-                      width: '38px',
-                      height: '38px',
-                      padding: 0,
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      flexShrink: 0,
-                    }}
-                    disabled={loading || !question.trim()}
-                  >
-                    {loading ? (
-                      <span
-                        style={{
-                          width: '16px',
-                          height: '16px',
-                          border: '2px solid white',
-                          borderTopColor: 'transparent',
-                          borderRadius: '50%',
-                          animation: 'spin 0.8s linear infinite',
-                        }}
-                      />
-                    ) : (
-                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                        <line x1="22" y1="2" x2="11" y2="13" />
-                        <polygon points="22 2 15 22 11 13 2 9 22 2" />
-                      </svg>
-                    )}
-                  </button>
-                </div>
-              </form>
-            </div>
-          </>
-        )}
+              {loading
+                ? <span className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                : <span className="material-symbols-outlined text-on-surface-variant text-[18px]">keyboard_return</span>
+              }
+            </button>
+          </form>
+        </div>
       </div>
-    </div>
+    </>
   );
 }
